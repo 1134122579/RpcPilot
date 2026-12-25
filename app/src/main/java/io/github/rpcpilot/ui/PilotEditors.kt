@@ -355,7 +355,7 @@ private fun flattenPaths(raw: String): List<String> {
     return out
 }
 
-/* ==================== 定时抢购策略 ==================== */
+/* ==================== 定时执行策略 ==================== */
 
 @Composable
 fun ScheduleEditorScreen(ui: PilotUiState, initial: PilotScript) {
@@ -408,9 +408,9 @@ fun ScheduleEditorScreen(ui: PilotUiState, initial: PilotScript) {
                     Text("一键档位预设（只改重试参数，保留你的接口与定时）", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val items = listOf(
-                            Triple("稳妥蹲守", "500ms · 并发1\n窗口60s", Triple(500L, 60000L, 1)),
-                            Triple("均衡秒杀", "120ms · 并发1\n窗口20s", Triple(120L, 20000L, 1)),
-                            Triple("激进连发", "60ms · 并发3\n窗口15s", Triple(60L, 15000L, 3)),
+                            Triple("低速稳妥", "500ms · 并发1\n窗口60s", Triple(500L, 60000L, 1)),
+                            Triple("均衡稳定", "120ms · 并发1\n窗口20s", Triple(120L, 20000L, 1)),
+                            Triple("高速模式", "60ms · 并发3\n窗口15s", Triple(60L, 15000L, 3)),
                         )
                         items.forEach { (title, spec, v) ->
                             val selected = presetSelected == "${v.first}-${v.third}"
@@ -435,7 +435,7 @@ fun ScheduleEditorScreen(ui: PilotUiState, initial: PilotScript) {
                 PCard {
                     Text("调度方式", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     Spacer(Modifier.height(6.dp))
-                    PChoiceRow(listOf("定点抢购" to "BURST", "每日" to "DAILY", "周计划" to "WEEKLY", "Cron" to "CRON"), rule.mode) { commit(rule.copy(mode = it)) }
+                    PChoiceRow(listOf("定点触发" to "BURST", "每日" to "DAILY", "周计划" to "WEEKLY", "Cron" to "CRON"), rule.mode) { commit(rule.copy(mode = it)) }
 
                     PLabel("触发时刻（支持毫秒 .SSS）")
                     OutlinedTextField(value = rule.timeOfDay, onValueChange = { commit(rule.copy(timeOfDay = it)) }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(10.dp), textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 14.sp))
@@ -486,7 +486,7 @@ fun ScheduleEditorScreen(ui: PilotUiState, initial: PilotScript) {
 
             item {
                 PCard {
-                    Text("开抢与重试策略", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text("触发与重试策略", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     if (rule.mode == "BURST") {
                         PSwitchRow("提前预热业务查询", "默认关闭（直达提交直接发提交接口）；本地桥初始化始终自动执行", rule.businessPreheat) { commit(rule.copy(businessPreheat = it)) }
                         if (rule.businessPreheat) {
@@ -496,7 +496,7 @@ fun ScheduleEditorScreen(ui: PilotUiState, initial: PilotScript) {
                     val st = s.steps.firstOrNull()
                     if (st != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            NumField("开抢偏移(ms, 负=提前)", rule.offsetMs.toString(), Modifier.weight(1f)) { commit(rule.copy(offsetMs = it.toLongOrNull() ?: 0L)) }
+                            NumField("触发偏移(ms, 负=提前)", rule.offsetMs.toString(), Modifier.weight(1f)) { commit(rule.copy(offsetMs = it.toLongOrNull() ?: 0L)) }
                             NumField("重试间隔(ms)", st.repeatIntervalMs.toString(), Modifier.weight(1f)) { v -> updateFirstStep(s.steps, st.copy(repeatIntervalMs = v.toLongOrNull() ?: 120L)) { ns -> s = s.copy(steps = ns); ui.editScript = s } }
                         }
                         Spacer(Modifier.height(8.dp))
@@ -561,7 +561,7 @@ fun ScheduleEditorScreen(ui: PilotUiState, initial: PilotScript) {
     }
 }
 
-/** 定时抢购策略 · 使用说明弹窗（分层配色，逐项解释参数与按钮作用） */
+/** 定时执行策略 · 使用说明弹窗（分层配色，逐项解释参数与按钮作用） */
 @Composable
 fun ScheduleHelpDialog(onDismiss: () -> Unit) {
     val cs = MaterialTheme.colorScheme
@@ -586,7 +586,7 @@ fun ScheduleHelpDialog(onDismiss: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("定时抢购策略 · 使用说明", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = cs.onPrimaryContainer)
+                        Text("定时执行策略 · 使用说明", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = cs.onPrimaryContainer)
                         Text("逐项解释每个按钮和参数的作用", fontSize = 11.sp, color = cs.onPrimaryContainer.copy(alpha = 0.8f), modifier = Modifier.padding(top = 2.dp))
                     }
                     Surface(color = cs.onPrimaryContainer.copy(alpha = 0.12f), shape = RoundedCornerShape(999.dp), onClick = onDismiss) {
@@ -598,23 +598,23 @@ fun ScheduleHelpDialog(onDismiss: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     HelpSection(cOrange, "一、一键档位预设", "只改第一步的重试参数（间隔 / 并发 / 窗口），不改接口、不改时间") {
-                        HelpItem(cOrange, "稳妥蹲守", "间隔 500ms · 并发 1 · 窗口 60s。节奏慢、请求少，网络一般或对风控敏感时用。")
-                        HelpItem(cOrange, "均衡秒杀", "间隔 120ms · 并发 1 · 窗口 20s。默认推荐的平衡档。")
-                        HelpItem(cOrange, "激进连发", "间隔 60ms · 并发 3 · 窗口 15s。短时间大量请求，压力最大，慎用。")
+                        HelpItem(cOrange, "低速稳妥", "间隔 500ms · 并发 1 · 窗口 60s。节奏慢、请求少，网络一般或对风控敏感时用。")
+                        HelpItem(cOrange, "均衡稳定", "间隔 120ms · 并发 1 · 窗口 20s。默认推荐的平衡档。")
+                        HelpItem(cOrange, "高速模式", "间隔 60ms · 并发 3 · 窗口 15s。短时间大量请求，压力最大，慎用。")
                     }
 
                     HelpSection(cGreen, "二、调度方式与触发时刻", "决定什么时间开始抢") {
-                        HelpItem(cGreen, "定点抢购", "到设定时刻触发一次；是否继续重试由下方「持续窗口」决定。")
+                        HelpItem(cGreen, "定点触发", "到设定时刻触发一次；是否继续重试由下方「持续窗口」决定。")
                         HelpItem(cGreen, "每日", "每天同一时刻触发一次。")
                         HelpItem(cGreen, "周计划", "选择星期（一至日）后，每周这些天的同一时刻触发。")
                         HelpItem(cGreen, "Cron", "6 段表达式：秒 分 时 日 月 周，适合复杂周期；填错会有红色提示。")
                         HelpItem(cGreen, "触发时刻", "格式 时:分:秒.毫秒，例如 10:00:00.000。下方常用时刻一排 3 个，点击即填入；每次保存自动记住最近 6 个。")
                     }
 
-                    HelpSection(cBlue, "三、开抢与重试参数", "决定发得多快、发多少次") {
+                    HelpSection(cBlue, "三、触发与重试参数", "决定发得多快、发多少次") {
                         HelpItem(cBlue, "提前预热业务查询", "默认关闭。直达提交直接发提交接口即可，本地 RPC 桥会自动初始化；只有需要先查活动/库存的脚本才打开。")
                         HelpItem(cBlue, "预热提前秒数", "开启预热后，提前多少秒发起预热查询。")
-                        HelpItem(cBlue, "开抢偏移 (ms)", "0 = 准点；负数为提前（-200 表示提前 200ms）；正数为延后。")
+                        HelpItem(cBlue, "触发偏移 (ms)", "0 = 准点；负数为提前（-200 表示提前 200ms）；正数为延后。")
                         HelpItem(cBlue, "重试间隔 (ms)", "两次提交之间的等待毫秒数。建议 60~500ms；太小容易被判定请求过于频繁。")
                         HelpItem(cBlue, "持续窗口 (ms)", "默认 0 = 只发一次、不重试。大于 0 表示整点后在该窗口内反复重试，直到成功或超时停止。")
                         HelpItem(cBlue, "超时 (ms)", "单次请求最多等多久响应；超时后进入下一次重试。")
@@ -631,7 +631,7 @@ fun ScheduleHelpDialog(onDismiss: () -> Unit) {
 
                     HelpSection(cTeal, "五、底部两个按钮", "预约测试与保存") {
                         HelpItem(cTeal, "预约唤醒演练", "1 分钟后触发一次系统闹钟，发通知显示实际偏差毫秒数，可锁屏验证无人值守唤醒精度。")
-                        HelpItem(cTeal, "保存并应用", "写入脚本并把定时策略同步给支付宝内定时器，然后返回编辑页。")
+                        HelpItem(cTeal, "保存并应用", "写入脚本并把定时策略同步给目标应用内定时器，然后返回编辑页。")
                     }
 
                     Text("提示：以上所有修改都需要点「保存并应用」才会生效。", fontSize = 11.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 2.dp, bottom = 6.dp))

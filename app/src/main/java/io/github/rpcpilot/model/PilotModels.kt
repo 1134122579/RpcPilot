@@ -20,7 +20,7 @@ data class StepNode(
     val dataJson: String = "{}",
     val timeoutMs: Long = 3000L,
     val concurrency: Int = 1, // 1..5
-    val repeatMaxMs: Long = 0L, // >0 时单步内循环重发直到成功/预算耗尽（直达抢购核心）
+    val repeatMaxMs: Long = 0L, // >0 时单步内循环重发直到成功/预算耗尽（直达执行核心）
     val repeatIntervalMs: Long = 120L,
     val lockOnSuccess: Boolean = false, // 防资损：命中成功条件后本步不再执行（默认写操作开启）
     val isWrite: Boolean = false,
@@ -193,7 +193,7 @@ data class ScheduleRule(
         "DAILY" -> "每日 ${timeOfDay.take(8)}"
         "WEEKLY" -> "周计划（周${weekDays.sorted().joinToString("、周") { dayLabel(it) }}）${timeOfDay.take(8)}"
         "CRON" -> "Cron: $cron"
-        else -> "定点抢购 ${timeOfDay} · 偏移 ${offsetMs}ms" + if (businessPreheat) " · 提前${preheatSec}s预热" else ""
+        else -> "定点触发 ${timeOfDay} · 偏移 ${offsetMs}ms" + if (businessPreheat) " · 提前${preheatSec}s预热" else ""
     }
 
     companion object {

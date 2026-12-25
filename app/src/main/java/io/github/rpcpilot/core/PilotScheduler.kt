@@ -22,8 +22,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.locks.LockSupport
 
 /**
- * 运行在目标空间支付宝进程内的定时与定点抢购调度器。
- * - 计划持久化在本空间支付宝内部私有目录（天然按 Android user 隔离）
+ * 运行在目标空间目标应用进程内的定时与定点触发调度器。
+ * - 计划持久化在本空间目标应用内部私有目录（天然按 Android user 隔离）
  * - BURST 模式：提前预热 Alarm 唤醒 CPU 并加 WakeLock，进程内纳秒级倒计时到点后毫秒级触发；
  *   同时注册到点 Alarm 兜底，配合 triggerAtMs 去重防止重复执行。
  */
@@ -111,6 +111,18 @@ object PilotScheduler {
                     scripts[s.id] = s
                 }
             }
+            // 旧版默认脚本名称脱敏迁移：旧名 -> “示例直达提交”
+            var renamed = false
+            scripts.values.toList().forEach { s ->
+                if (s.name == LEGACY_SCRIPT_NAME) {
+                    scripts[s.id] = s.copy(
+                        name = DEFAULT_SCRIPT_NAME,
+                        steps = s.steps.map { st -> if (st.title.contains("迪士尼")) st.copy(title = "示例直达提交（无前置校验）") else st },
+                    )
+                    renamed = true
+                }
+            }
+            if (renamed) saveToDisk()
             // 旧版默认脚本把“持续窗口”写成了 20000ms；按需求迁移为默认 0（单次提交）
             var migrated = false
             scripts.values.filter { it.name == DEFAULT_SCRIPT_NAME }.forEach { s ->
@@ -139,12 +151,13 @@ object PilotScheduler {
         }.onFailure { Log.w(TAG, "读取脚本失败: ${it.message}") }
     }
 
-    private const val DEFAULT_SCRIPT_NAME = "迪士尼券·直接兑换"
+    private const val DEFAULT_SCRIPT_NAME = "示例直达提交"
+    private const val LEGACY_SCRIPT_NAME = "迪士尼券·直接兑换"
 
     private fun defaultScript(): PilotScript {
         val bizJson = """{"tr":"alipay.apshopcenter.promotion.publishHaitunByActivityId","bizCode":"publish","params":{"activityId":"202610281100000000629088000000005275","scene":"GLOBAL_PASS","extInfo":{"backgroundImageUrl":"https://gw.alipayobjects.com/zos/imaspmng/DvuxqqstaIwLFhOLSuXJ.png","prizeSourceDesc":"迪士尼5折券","jumpUrl":"alipays://platformapi/startapp?appId=2060090000363632&url=https%3A%2F%2Fac.alipay.com%2Fpage%2Fvoyager%2Fticket%2Fticket-detail.html%3Fid%3D1039000000002024082900072616%26type%3DTICKET_POI%26%26caprMode%3Dsync&appClearTop=false&startMultApp=YES","prizeImageUrl":"https://gw.alipayobjects.com/zos/imaspmng/KwxtxyEUCSawmkjBIKdZ.png"},"envInfo":{"appVersion":"12.12.60.8100","osType":"Android","latitude":"31.245533","longitude":"121.670235"},"latitude":"31.245533","longitude":"121.670235"}}"""
         val step = io.github.rpcpilot.model.StepNode(
-            title = "迪士尼券·直接兑换（无前置校验）",
+            title = "示例直达提交（无前置校验）",
             method = "com.alipay.overseatwa.common.tr.apshopcenter",
             dataJson = bizJson,
             concurrency = 1,
@@ -273,7 +286,7 @@ object PilotScheduler {
                     PilotRpcChannel.callOnce(preStep.method, preStep.dataJson, 4000L)
                 }
             }
-            // 进程内纳秒级精准倒计时到开抢时刻，自动消除第二次 Alarm 唤醒抖动
+            // 进程内纳秒级精准倒计时到触发时刻，自动消除第二次 Alarm 唤醒抖动
             val now = System.currentTimeMillis()
             val remainMs = triggerAtMs - now
             if (bridgeOk && remainMs in -1500L..120_000L) {
@@ -304,7 +317,7 @@ object PilotScheduler {
             if (!bridgeOk) {
                 Log.w(TAG, "兜底触发时 RPC 桥未就绪：${PilotRpcChannel.lastError()}")
                 lastFireInfo[scriptId] = JSONObject().put("lastTriggerMs", triggerAtMs).put("note", "桥未就绪，触发失败")
-                sendNotify(ctx, "定点任务未执行", "支付宝 RPC 桥未就绪（${PilotRpcChannel.lastError()}），建议检查后台保活")
+                sendNotify(ctx, "定点任务未执行", "目标应用 RPC 桥未就绪（${PilotRpcChannel.lastError()}），建议检查后台保活")
                 return@submit
             }
             val delay = System.currentTimeMillis() - triggerAtMs
@@ -341,7 +354,7 @@ object PilotScheduler {
     private fun createNotificationChannel(ctx: Context) {
         runCatching {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val ch = NotificationChannel(CHANNEL_ID, "脚本定时与抢购提醒", NotificationManager.IMPORTANCE_DEFAULT)
+            val ch = NotificationChannel(CHANNEL_ID, "脚本定时任务提醒", NotificationManager.IMPORTANCE_DEFAULT)
             nm.createNotificationChannel(ch)
         }
     }

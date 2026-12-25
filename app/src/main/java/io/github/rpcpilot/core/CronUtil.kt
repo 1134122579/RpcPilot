@@ -161,7 +161,7 @@ object CronUtil {
         return cal.timeInMillis
     }
 
-    /** 计算下次计划执行时间（含开抢偏移，由调用方决定是否叠加预热） */
+    /** 计算下次计划执行时间（含触发偏移，由调用方决定是否叠加预热） */
     fun nextTrigger(rule: ScheduleRule, afterMs: Long): Long? {
         return when (rule.mode) {
             "CRON" -> nextCron(rule.cron, afterMs)?.let { it + rule.offsetMs }

@@ -118,13 +118,13 @@ class PilotUiState(val context: Context) {
                 status = obj
                 online = true
                 captureConfig = obj.optJSONObject("captureConfig")
-                if (!wasOnline) AppLog.add("CONN", "已连接支付宝（PID=${obj.optInt("pid")}，端口=$port）")
-                else if (oldPid != null && oldPid != obj.optInt("pid")) AppLog.add("CONN", "支付宝进程已重启（PID $oldPid → ${obj.optInt("pid")}）")
+                if (!wasOnline) AppLog.add("CONN", "已连接目标应用（PID=${obj.optInt("pid")}，端口=$port）")
+                else if (oldPid != null && oldPid != obj.optInt("pid")) AppLog.add("CONN", "目标应用进程已重启（PID $oldPid → ${obj.optInt("pid")}）")
             }
         } else {
             statusFailStreak++
             if (statusFailStreak >= 3) {
-                if (online) AppLog.add("CONN", "连接断开：支付宝可能被系统冻结或未启动", "WARN")
+                if (online) AppLog.add("CONN", "连接断开：目标应用可能被系统冻结或未启动", "WARN")
                 online = false
                 status = null
             }
@@ -143,10 +143,18 @@ class PilotUiState(val context: Context) {
 
     /** 默认脚本“持续窗口”旧默认值 20000ms 迁移为 0（单次） */
     private fun normalizeDefault(s: PilotScript): PilotScript {
-        if (s.name != "迪士尼券·直接兑换") return s
-        val st = s.steps.firstOrNull() ?: return s
+        val isLegacy = s.name == "迪士尼券·直接兑换"
+        if (s.name != "示例直达提交" && !isLegacy) return s
+        var out = s
+        if (isLegacy) {
+            out = out.copy(
+                name = "示例直达提交",
+                steps = out.steps.map { st -> if (st.title.contains("迪士尼")) st.copy(title = "示例直达提交（无前置校验）") else st },
+            )
+        }
+        val st = out.steps.firstOrNull() ?: return out
         return if (st.repeatMaxMs == 20000L && st.repeatIntervalMs == 120L && st.concurrency == 1)
-            s.copy(steps = s.steps.mapIndexed { i, x -> if (i == 0) x.copy(repeatMaxMs = 0L) else x }) else s
+            out.copy(steps = out.steps.mapIndexed { i, x -> if (i == 0) x.copy(repeatMaxMs = 0L) else x }) else out
     }
 
     suspend fun refreshScripts() = withContext(Dispatchers.IO) {
@@ -170,7 +178,7 @@ class PilotUiState(val context: Context) {
         runtimeLogs = AppLog.byKind("runtime")
         scriptLogs = AppLog.byKind("script")
         withContext(Dispatchers.IO) {
-            // 1) 再拉取 Hook 侧（运行日志 + 脚本执行日志），并入应用本地仓库（去重持久化，和支付宝账号解绑）
+            // 1) 再拉取 Hook 侧（运行日志 + 脚本执行日志），并入应用本地仓库（去重持久化，和目标应用账号解绑）
             val r = HookClient.get(port, "/logs?kind=runtime", 1500)
             if (r != null) {
                 runCatching {
@@ -247,8 +255,8 @@ class PilotUiState(val context: Context) {
             list.forEach { arr.put(it.toJson()) }
             HookClient.post(port, "/syncScripts", JSONObject().put("scripts", arr).toString(), 3500) != null
         }
-        if (!quiet) toast(if (ok) "已保存并同步定时器" else "已保存到本地缓存（支付宝在线后自动同步）")
-        if (!quiet) AppLog.add("SCRIPT", if (ok) "已保存脚本列表（${list.size} 个）并同步定时器" else "已保存脚本列表（${list.size} 个）到本地缓存，支付宝离线待同步", if (ok) "INFO" else "WARN")
+        if (!quiet) toast(if (ok) "已保存并同步定时器" else "已保存到本地缓存（目标应用在线后自动同步）")
+        if (!quiet) AppLog.add("SCRIPT", if (ok) "已保存脚本列表（${list.size} 个）并同步定时器" else "已保存脚本列表（${list.size} 个）到本地缓存，目标应用离线待同步", if (ok) "INFO" else "WARN")
         return ok
     }
 
@@ -261,8 +269,8 @@ class PilotUiState(val context: Context) {
             HookClient.post(port, "/runScript", body.toString(), 4000)?.let { JSONObject(it).optString("runId") }
         }
         if (runId.isNullOrBlank()) {
-            toast("启动失败：支付宝模块未连接")
-            AppLog.add("RUN", "启动${if (dryRun) "演练" else "运行"}脚本「${script.name}」失败：支付宝模块未连接", "WARN")
+            toast("启动失败：目标应用模块未连接")
+            AppLog.add("RUN", "启动${if (dryRun) "演练" else "运行"}脚本「${script.name}」失败：目标应用模块未连接", "WARN")
         } else {
             toast(if (dryRun) "已开始演练（写请求被拦截）" else "已开始执行")
             AppLog.add("RUN", "开始${if (dryRun) "演练" else "运行"}脚本「${script.name}」（runId=$runId）")
@@ -284,8 +292,8 @@ class PilotUiState(val context: Context) {
         }
         busy = false
         if (res == null) {
-            toast("试跑失败：支付宝模块未连接")
-            AppLog.add("RUN", "单步试跑「${step.title}」失败：支付宝模块未连接", "WARN")
+            toast("试跑失败：目标应用模块未连接")
+            AppLog.add("RUN", "单步试跑「${step.title}」失败：目标应用模块未连接", "WARN")
             return null
         }
         val obj = runCatching { JSONObject(res) }.getOrNull() ?: return res

@@ -61,14 +61,14 @@ fun OverviewTab(ui: PilotUiState) {
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        if (ui.online) "PID ${ui.status?.optInt("pid")} · 支付宝后台存活即可，无需保持前台" else "请确认模块已启用，支付宝退到后台也能保持连接",
+                        if (ui.online) "PID ${ui.status?.optInt("pid")} · 目标应用后台存活即可，无需保持前台" else "请确认模块已启用，目标应用退到后台也能保持连接",
                         fontSize = 11.5.sp, color = bannerFg, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(10.dp))
-                    PButton("唤醒支付宝", "tonal") {
+                    PButton("唤醒目标应用", "tonal") {
                         scope.launchSafe {
                             val ok = withContext(Dispatchers.IO) { PilotKeepAlive.ensureOnline(ui.context, 0, 12000L) }
-                            ui.toast(if (ok) "支付宝已在线" else "暂未拉起，可手动打开支付宝")
+                            ui.toast(if (ok) "目标应用已在线" else "暂未拉起，可手动打开目标应用")
                             ui.refreshStatus()
                         }
                     }
@@ -101,7 +101,7 @@ fun OverviewTab(ui: PilotUiState) {
                 }
                 Spacer(Modifier.height(8.dp))
                 PTagFlow {
-                    PTag(if (ui.online) "注入 ✓" else "注入 ✕", if (ui.online) "green" else "red")
+                    PTag(if (ui.online) "模块 ✓" else "模块 ✕", if (ui.online) "green" else "red")
                     PTag(if (bridgeOk) "RPC 桥 ✓" else "RPC 桥 ✕", if (bridgeOk) "green" else "amber")
                     PTag("抓包 ${if (ui.captureConfig?.optBoolean("captureEnabled") != false) "开" else "关"}")
                 }
@@ -181,7 +181,7 @@ fun ScriptsTab(ui: PilotUiState) {
         item {
             ButtonGrid(2, listOf(
                 GridBtnItem("新建直达脚本", "tonal") {
-                    val s = PilotScript.directSubmitTemplate("com.alipay.overseatwa.common.tr.apshopcenter", "{\"bizCode\":\"\",\"params\":{}}")
+                    val s = PilotScript(name = "新建直达脚本", steps = listOf(StepNode(title = "RPC 调用", method = "", dataJson = "{\"bizCode\":\"\",\"params\":{}}")))
                     ui.editScript = s
                     scope.launchSafe { ui.saveScripts(ui.scripts + s, quiet = true); ui.page = "edit" }
                 },
@@ -201,7 +201,7 @@ fun ScriptsTab(ui: PilotUiState) {
                         Text(s.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(6.dp))
                         PTagFlow {
-                            PTag(if (s.schedule.mode == "BURST") "定点抢购" else s.schedule.mode, if (s.schedule.mode == "BURST") "green" else "blue")
+                            PTag(if (s.schedule.mode == "BURST") "定点触发" else s.schedule.mode, if (s.schedule.mode == "BURST") "green" else "blue")
                             if (s.dryRun) PTag("演练中", "amber")
                             PTag("${s.steps.size} 步")
                         }
@@ -286,7 +286,7 @@ fun CaptureTab(ui: PilotUiState) {
                         scope.launchSafe {
                             withContext(Dispatchers.IO) { HookClient.post(ui.port, "/captureWindow", JSONObject().put("ms", 3000).toString(), 2000) }
                             ui.windowCapturingUntil = System.currentTimeMillis() + 3000L
-                            ui.toast("3 秒录制已开始，请去支付宝点一下目标按钮")
+                            ui.toast("3 秒录制已开始，请去目标应用点一下目标按钮")
                         }
                     },
                 ))
@@ -334,7 +334,7 @@ fun CaptureTab(ui: PilotUiState) {
         }.asReversed()
 
         if (shown.isEmpty()) {
-            item { PCard(modifier = Modifier.fillMaxWidth()) { Text(if (!ui.online) "支付宝模块未连接。确认模块已勾选支付宝后重启支付宝即可。" else "暂无 RPC 抓包记录。在支付宝里打开对应小程序操作后，这里会实时显示。", fontSize = 12.sp, color = cs.onSurfaceVariant, lineHeight = 18.sp) } }
+            item { PCard(modifier = Modifier.fillMaxWidth()) { Text(if (!ui.online) "目标应用模块未连接。确认模块已勾选目标应用后重启目标应用即可。" else "暂无 RPC 抓包记录。在目标应用里打开对应小程序操作后，这里会实时显示。", fontSize = 12.sp, color = cs.onSurfaceVariant, lineHeight = 18.sp) } }
         } else {
             items(shown.take(100), key = { it.optLong("id") }) { c ->
                 val st = c.optString("status")
@@ -536,7 +536,7 @@ fun SettingsTab(ui: PilotUiState) {
                 Text("Root 与后台保活", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, modifier = Modifier.padding(bottom = 4.dp))
                 PInfoRow("Root 权限", ui.rootText, valueGreen = ui.rootText.contains("已授权"))
                 var keepAliveOn by remember { mutableStateOf(PilotKeepAlive.isKeepAliveEnabled(ui.context)) }
-                PSwitchRow("后台保活巡检", "每 3 分钟检查一次；断开时自动唤醒拉起（支付宝无需前台）", keepAliveOn) { on ->
+                PSwitchRow("后台保活巡检", "每 3 分钟检查一次；断开时自动唤醒拉起（目标应用无需前台）", keepAliveOn) { on ->
                     keepAliveOn = on
                     PilotKeepAlive.setKeepAliveEnabled(ui.context, on)
                 }
@@ -550,7 +550,7 @@ fun SettingsTab(ui: PilotUiState) {
                             else ui.toast("未获取到 Root，请在 KernelSU 中允许本应用")
                         }
                     },
-                    GridBtnItem("唤醒支付宝", "outline") {
+                    GridBtnItem("唤醒目标应用", "outline") {
                         scope.launchSafe { PilotKeepAlive.ensureOnline(ui.context, 0, 10000L); ui.refreshStatus(); ui.toast("已执行唤醒") }
                     },
                 ))
@@ -582,7 +582,7 @@ fun SettingsTab(ui: PilotUiState) {
         item {
             PCard {
                 Text("关于 RPC 脚本助手", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
-                Text("版本 1.0.0\n• 运行于 LSPosed (libxposed API 102)，直接调用宿主原生 RPC 桥，自动携带 WUA 安全签名。\n• 同一时间请勿开启其他同类 RPC 注入模块；DeviceSpoof 机型伪装可共存。", fontSize = 11.5.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                Text("版本 1.0.0\n• 运行于 LSPosed (libxposed API 102)，直接调用宿主原生 RPC 桥完成接口调用。\n• 同一时间请勿开启其他同类 RPC 模块。", fontSize = 11.5.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
             }
             Spacer(Modifier.height(18.dp))
         }
@@ -592,8 +592,8 @@ fun SettingsTab(ui: PilotUiState) {
 @Composable
 fun RpcDebugScreen(ui: PilotUiState) {
     val scope = rememberCoroutineScope()
-    var method by remember { mutableStateOf("com.alipay.overseatwa.common.tr.apshopcenter") }
-    var data by remember { mutableStateOf("{\n  \"bizCode\": \"queryBenefitExchangeList\",\n  \"params\": { \"areaCode\": \"810000\" }\n}") }
+    var method by remember { mutableStateOf("") }
+    var data by remember { mutableStateOf("{\n  \"bizCode\": \"\",\n  \"params\": {}\n}") }
     var result by remember { mutableStateOf("") }
     var elapsed by remember { mutableStateOf(0L) }
     var conc by remember { mutableStateOf("1") }
@@ -602,7 +602,7 @@ fun RpcDebugScreen(ui: PilotUiState) {
         item {
             PCard {
                 Text("接口名 method", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
-                OutlinedTextField(value = method, onValueChange = { method = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 11.5.sp))
+                OutlinedTextField(value = method, onValueChange = { method = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("请输入接口名 method", fontSize = 12.sp) }, textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 11.5.sp))
                 JsonInputField("请求参数 JSON（业务内层参数）", data, { data = it }, ui.context, minLines = 4)
                 Spacer(Modifier.height(8.dp))
                 Text("并发包数（1~5）", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -616,7 +616,7 @@ fun RpcDebugScreen(ui: PilotUiState) {
                             val res = withContext(Dispatchers.IO) { HookClient.post(ui.port, "/runRpc", body.toString(), 18000) }
                             ui.busy = false
                             if (res != null) { val o = JSONObject(res); result = o.optString("raw").ifBlank { o.optString("error") }; elapsed = o.optLong("elapsedMs") }
-                            else result = "模块未连接（请检查 LSPosed 是否已勾选支付宝并重启支付宝）"
+                            else result = "模块未连接（请检查 LSPosed 是否已勾选目标应用并重启目标应用）"
                         }
                     },
                     GridBtnItem("保存为直达脚本", "tonal") {

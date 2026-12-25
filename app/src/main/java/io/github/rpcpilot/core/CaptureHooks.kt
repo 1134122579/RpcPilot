@@ -37,7 +37,7 @@ object CaptureHooks {
             }.onFailure { Log.w(TAG, "attach hook failed: ${it.message}") }
 
             installAriver(module, cl)
-            RuntimeLog.add("HOOK", "INFO", "RPC 抓包 Hook 安装结果：ARIVER=" + (hooksState["ariver"] == true) + "，响应回调=" + (hooksState["ariverResp"] == true))
+            RuntimeLog.add("RPC", "INFO", "RPC 抓包通道安装结果：原生通道=" + (hooksState["ariver"] == true) + "，响应回调=" + (hooksState["ariverResp"] == true))
         }
         val appNow = currentApplication()
         if (appNow != null && appContext == null) {
@@ -97,7 +97,7 @@ object CaptureHooks {
         }.onFailure {
             hooksState["ariver"] = false
             Log.w(TAG, "ARIVER hook failed: ${it.message}")
-            RuntimeLog.add("HOOK", "ERROR", "ARIVER RPC Hook 安装失败", it.message)
+            RuntimeLog.add("RPC", "ERROR", "RPC 抓包通道安装失败", it.message)
         }
     }
 

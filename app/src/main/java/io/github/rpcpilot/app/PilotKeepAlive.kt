@@ -84,7 +84,7 @@ object PilotRootRunner {
         return if (ok && out.contains("DONE")) "白名单与权限已写入" else "部分配置未生效: ${out.take(120)}"
     }
 
-    /** 在目标用户空间后台拉起支付宝（避开 LAUNCHER 类别触发的一加分身选择弹窗） */
+    /** 在目标用户空间后台拉起目标应用（避开 LAUNCHER 类别触发的一加分身选择弹窗） */
     fun wakeAlipayInSpace(userId: Int): String {
         val cmds = """
             input keyevent 224
@@ -115,7 +115,7 @@ object PilotKeepAlive {
         } else schedulePeriodicKeepAlive(context)
     }
 
-    /** 每 3 分钟后台巡检主空间支付宝回环端口，不在则 Root 拉起；无需支付宝保持前台 */
+    /** 每 3 分钟后台巡检主空间目标应用回环端口，不在则 Root 拉起；无需目标应用保持前台 */
     fun schedulePeriodicKeepAlive(context: Context) {
         if (!isKeepAliveEnabled(context)) return
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager

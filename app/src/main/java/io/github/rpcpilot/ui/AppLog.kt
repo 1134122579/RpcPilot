@@ -9,7 +9,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 应用侧本地日志仓库（存在本 App 自己的 filesDir 下，不依赖支付宝账号/注入进程）。
+ * 应用侧本地日志仓库（存在本 App 自己的 filesDir 下，不依赖目标应用账号/注入进程）。
  * 所有记录持久保留，只有用户点“清空日志”时才会删除。
  */
 object AppLog {

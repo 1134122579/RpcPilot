@@ -28,7 +28,7 @@ class PilotMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         io.github.rpcpilot.app.PilotKeepAlive.schedulePeriodicKeepAlive(this)
-        // 自动写入电池/后台白名单（Root），防止 ColorOS 冻结后台的支付宝进程导致连接断开
+        // 自动写入电池/后台白名单（Root），防止 ColorOS 冻结后台的目标应用进程导致连接断开
         Thread {
             runCatching {
                 if (io.github.rpcpilot.app.PilotRootRunner.hasRoot()) {
@@ -127,7 +127,7 @@ fun PilotAppRoot(ui: PilotUiState) {
                             }
                         }
                     }
-                    "schedule" -> PTopBar("定时抢购策略", "自动计算下次触发时间", onBack = { ui.page = "edit" }) {
+                    "schedule" -> PTopBar("定时执行策略", "自动计算下次触发时间", onBack = { ui.page = "edit" }) {
                         HeaderPill("使用说明") { ui.showScheduleHelp = true }
                     }
                     "capDetail" -> PTopBar("抓包详情", onBack = { ui.page = null })

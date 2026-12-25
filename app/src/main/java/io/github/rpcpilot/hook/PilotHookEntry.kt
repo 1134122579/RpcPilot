@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 全新独立 LSPosed (libxposed API 102) 入口。
- * 独立模块入口，支付宝内只启动抓包、独立 RPC 桥、脚本引擎与调度器。
+ * 独立模块入口，目标应用内只启动抓包、独立 RPC 桥、脚本引擎与调度器。
  */
 class PilotHookEntry : XposedModule() {
 
@@ -59,7 +59,7 @@ class PilotHookEntry : XposedModule() {
         if (isMainProcess) {
             io.github.rpcpilot.core.RuntimeLog.init(context.filesDir)
             io.github.rpcpilot.core.CaptureStore.initStorage(context.filesDir)
-            io.github.rpcpilot.core.RuntimeLog.add("INJECT", "INFO", "模块已注入支付宝主进程，PID=${Process.myPid()}")
+            io.github.rpcpilot.core.RuntimeLog.add("LOAD", "INFO", "模块已加载到目标应用进程，PID=${Process.myPid()}")
             ScriptEngine.init(context.filesDir)
             PilotScheduler.init(context)
             ensureServerRunning(mainPort, context)

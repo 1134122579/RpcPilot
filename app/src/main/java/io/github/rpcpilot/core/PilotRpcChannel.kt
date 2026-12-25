@@ -131,7 +131,7 @@ object PilotRpcChannel {
         return ensureLoaded()
     }
 
-    /** 与支付宝原生 RPC 信封一致：时间戳、NativeCallId 与 WUA 每次实时生成 */
+    /** 与目标应用原生 RPC 信封一致：时间戳、NativeCallId 与 WUA 每次实时生成 */
     private fun buildEnvelopeJson(method: String, dataJson: String): String {
         val obj = JSONObject()
         obj.put("__apiCallStartTime", System.currentTimeMillis())
