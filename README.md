@@ -17,6 +17,26 @@ Kotlin · Jetpack Compose · Material 3 · libxposed API 102
 
 > 本项目基于 GPL-3.0 开源协议发布。项目早期曾参考公开的 Sesame-AG 项目思路，现已完全改名为 RpcPilot 并重写全部界面与交互逻辑，与上游项目无任何隶属或关联。
 
+## 界面预览
+
+<table>
+  <tr>
+    <td align="center" width="33%"><img src="docs/screenshots/01-overview.jpg" width="260" alt="概览"/><br/><sub><b>概览</b> · 运行状态、下次定时、最近执行（仅 3 条 + 查看全部入口）</sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/02-script-editor.jpg" width="260" alt="脚本编辑"/><br/><sub><b>脚本编辑</b> · 步骤卡片、一键格式化 JSON、定时策略入口</sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/03-schedule.jpg" width="260" alt="定时抢购策略"/><br/><sub><b>定时抢购策略</b> · 三档预设、毫秒触发时刻、常用时刻一排 3 个</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><img src="docs/screenshots/04-schedule-help.jpg" width="260" alt="使用说明"/><br/><sub><b>使用说明弹窗</b> · 分色分层逐项解释按钮与参数作用</sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/05-capture.jpg" width="260" alt="RPC 抓包"/><br/><sub><b>RPC 抓包</b> · 单一总开关、导出 / 清空 / 录制点击</sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/06-logs.jpg" width="260" alt="日志"/><br/><sub><b>日志</b> · 运行/脚本日志，本地持久保留，可复制/分享/导出/清空</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><img src="docs/screenshots/07-all-runs.jpg" width="260" alt="全部执行记录"/><br/><sub><b>全部执行记录</b> · 概览「查看全部」进入，合并服务端与本地缓存</sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/08-settings.jpg" width="260" alt="设置"/><br/><sub><b>设置</b> · Root 白名单、后台保活巡检、唤醒演练、深色主题</sub></td>
+    <td align="center" width="33%"></td>
+  </tr>
+</table>
+
 ## 功能特性
 
 ### 1. RPC 抓包（只保留 ARIVER RPC）
