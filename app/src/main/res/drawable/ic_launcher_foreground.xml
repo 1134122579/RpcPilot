@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 代码尖括号 < / > 与闪电，代表 RPC 脚本与定时触发 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M36,44 L24,54 L36,64 L39.5,60.5 L31,54 L39.5,47.5 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M72,44 L84,54 L72,64 L68.5,60.5 L77,54 L68.5,47.5 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M59,34 L45,56 L53,56 L49,74 L63,51 L55,51 Z" />
+</vector>

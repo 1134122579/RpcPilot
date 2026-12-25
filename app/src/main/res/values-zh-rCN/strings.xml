@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">RPC 脚本助手</string>
+    <string name="xposed_description">支付宝进程内 RPC 抓包与定时脚本自动化模块</string>
+</resources>
