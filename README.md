@@ -112,14 +112,7 @@ $env:ANDROID_HOME = "C:\path\to\android-sdk"
 
 ## 目录结构
 
-```
-app/src/main/java/io/github/rpcpilot/
-├── app/       应用入口、本地桥接客户端、保活与 Root 工具
-├── core/      采集、脚本引擎、调度器、本地服务与日志模块
-├── hook/      libxposed 模块入口
-├── model/     脚本 / 步骤 / 调度模型
-└── ui/        Jetpack Compose 界面、应用日志与 JSON 美化组件
-```
+模块源码位于 `app/src/main/java/io/github/rpcpilot/`，按职责分为：应用入口与保活工具、采集与脚本引擎、调度与本地服务、模型定义、Jetpack Compose 界面与 JSON 美化组件。
 
 ## 使用提示
 
