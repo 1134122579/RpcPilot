@@ -175,6 +175,27 @@ fun PilotAppRoot(ui: PilotUiState) {
             }
         }
     }
+
+    // 「清空全部执行记录」二次确认弹窗（全局统一处理）
+    if (ui.showClearRunsConfirm) {
+        AlertDialog(
+            onDismissRequest = { ui.showClearRunsConfirm = false },
+            title = { Text("确认清空全部执行记录？", fontWeight = FontWeight.Bold) },
+            text = { Text("此操作将清空概览「最近执行」和「全部执行记录」里的所有报告，同时清除本地缓存与注入进程内的历史记录。\n\n清空后不可恢复，确定继续吗？", lineHeight = 20.sp) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        ui.showClearRunsConfirm = false
+                        scope.launchSafe { ui.clearAllRuns() }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
+                ) { Text("确认清空") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { ui.showClearRunsConfirm = false }) { Text("取消") }
+            },
+        )
+    }
 }
 
 @Composable
@@ -214,7 +235,13 @@ fun AllRunsScreen(ui: PilotUiState) {
         item {
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("共 ${all.size} 条执行记录", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("点击任意一条查看详情", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (all.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = { ui.showClearRunsConfirm = true },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.heightIn(min = 32.dp),
+                    ) { Text("清空全部", fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
+                }
             }
         }
         if (all.isEmpty()) {
@@ -298,14 +325,43 @@ fun RunDetailScreen(ui: PilotUiState) {
                     GridBtnItem("保存报告文件", "outline") { saveLauncher.launch("run_${d.optLong("startMs")}.txt") },
                     GridBtnItem("全部步骤报文全屏看", "outline") {
                         val sb = StringBuilder()
-                        list.forEachIndexed { i, it -> sb.append("【${i + 1}】${it.optString("title")} (${it.optString("ts")})\n请求：${it.optString("request")}\n响应：${it.optString("response")}\n\n") }
-                        ui.openFullJson("全部执行明细", sb.toString())
+                        list.forEachIndexed { i, it ->
+                            sb.append("【${i + 1}】${it.optString("title")} (${fmtTime(it.optLong("ts"))} · ${it.optLong("ms")}ms)\n说明：${it.optString("note")}\n请求：\n${deepPrettyJson(it.optString("request"))}\n响应：\n${deepPrettyJson(it.optString("response"))}\n\n")
+                        }
+                        if (sb.isEmpty()) sb.append("暂无逐步明细\n最近响应预览：\n").append(deepPrettyJson(d.optString("lastPreview")))
+                        ui.openFullJson("全部步骤报文", sb.toString())
                     },
                 ))
             }
         }
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("全部步骤（${list.size} 条）", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Text("重新拉取", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable {
+                    scope.launchSafe { ui.fetchRunDetail(d.optString("runId")) }
+                }.padding(6.dp))
+            }
+        }
+        if (list.isEmpty()) {
+            item {
+                PCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        if (ui.online) "该历史报告来自旧版摘要缓存（当时未保存逐步报文到磁盘）。" else "目标应用当前离线，且本地缓存里只有这条报告的摘要信息。",
+                        fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    )
+                    Text("新版本已把每次执行的逐步明细完整写入磁盘，重启后也不会丢；之后新跑的任务点开都能看到每一步请求与响应。可点「重新拉取」再次尝试读取。", fontSize = 12.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                    val last = d.optString("lastPreview")
+                    if (last.isNotBlank()) {
+                        Text("最近响应预览", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp))
+                        PrettyJsonBox(raw = last, maxLines = 20)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    PButton("重新拉取报告", "tonal", Modifier.fillMaxWidth()) { scope.launchSafe { ui.fetchRunDetail(d.optString("runId")) } }
+                }
+            }
+        }
         itemsIndexed(list, key = { i, _ -> "$i" }) { _, item ->
-            var exp by remember(item) { mutableStateOf(false) }
+            var exp by remember(item, list.size <= 12) { mutableStateOf(list.size <= 12) }
             PCard(onClick = { exp = !exp }) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(item.optString("title").ifBlank { item.optString("kind") }, fontWeight = FontWeight.Medium, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -313,7 +369,10 @@ fun RunDetailScreen(ui: PilotUiState) {
                 }
                 val note = item.optString("note")
                 if (note.isNotBlank()) Text(note, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-                Text(fmtTime(item.optLong("ts")), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(fmtTime(item.optLong("ts")), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
+                    Text(if (exp) "收起报文" else "展开请求/响应", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 3.dp))
+                }
                 if (exp) {
                     val req = item.optString("request")
                     val resp = item.optString("response")

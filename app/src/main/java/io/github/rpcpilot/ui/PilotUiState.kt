@@ -55,6 +55,7 @@ class PilotUiState(val context: Context) {
     var prevPageBeforeFull: String? by mutableStateOf(null)
     var prevPageBeforeRun: String? by mutableStateOf(null)
     var showScheduleHelp by mutableStateOf(false)
+    var showClearRunsConfirm by mutableStateOf(false)
 
     private var statusFailStreak = 0
 
@@ -72,22 +73,57 @@ class PilotUiState(val context: Context) {
         page = "fullJson"
     }
 
-    private fun saveRunCache() {
-        runCatching {
-            val obj = JSONObject()
-            runCache.entries.sortedByDescending { it.value.optLong("startMs") }.take(30).forEach { (k, v) ->
-                obj.put(k, v)
-            }
-            prefs.edit().putString("run_cache_json", obj.toString()).apply()
-        }
+    private fun runCacheFile(): java.io.File = java.io.File(context.filesDir, "run_cache_full.json")
+
+    @Volatile private var cacheSaveQueued = false
+
+    fun saveRunCache() {
+        // 后台线程落盘到文件，避免 SharedPreferences 存大 JSON 卡主线程
+        if (cacheSaveQueued) return
+        cacheSaveQueued = true
+        Thread {
+            try {
+                Thread.sleep(300)
+                synchronized(runCache) {
+                    runCatching {
+                        val obj = JSONObject()
+                        runCache.entries.sortedByDescending { it.value.optLong("startMs") }.take(100).forEach { (k, v) ->
+                            obj.put(k, v)
+                        }
+                        val f = runCacheFile()
+                        val tmp = java.io.File(f.parentFile, "run_cache_full.tmp")
+                        tmp.writeText(obj.toString(), Charsets.UTF_8)
+                        tmp.renameTo(f)
+                    }
+                }
+            } finally { cacheSaveQueued = false }
+        }.start()
     }
 
     private fun loadRunCache() {
         runCatching {
-            val s = prefs.getString("run_cache_json", null) ?: return
-            val obj = JSONObject(s)
-            obj.keys().forEach { k -> runCatching { runCache[k] = obj.getJSONObject(k) } }
+            val f = runCacheFile()
+            val src = if (f.exists()) f.readText(Charsets.UTF_8) else prefs.getString("run_cache_json", null)
+            if (src != null) {
+                val obj = JSONObject(src)
+                obj.keys().forEach { k -> runCatching { runCache[k] = obj.getJSONObject(k) } }
+            }
         }
+    }
+
+    suspend fun clearAllRuns() {
+        withContext(Dispatchers.IO) {
+            runCatching { HookClient.post(port, "/runsClear", "{}", 2500) }
+        }
+        runCache.clear()
+        runs = emptyList()
+        runDetail = null
+        runCatching {
+            runCacheFile().delete()
+            prefs.edit().remove("run_cache_json").apply()
+        }
+        AppLog.add("RUN", "用户清空了全部最近执行记录")
+        toast("已清空全部执行记录")
     }
 
     init {
@@ -235,11 +271,19 @@ class PilotUiState(val context: Context) {
         if (r != null) {
             runCatching {
                 val obj = JSONObject(r)
-                runCache[runId] = obj
-                saveRunCache()
-                if (runDetail?.optString("runId") == runId || page != "runDetail") {
-                    runDetail = obj
-                    page = "runDetail"
+                if (!obj.has("error")) {
+                    val fetchedItems = obj.optJSONArray("items")
+                    val cached = runCache[runId]
+                    val cachedItems = cached?.optJSONArray("items")
+                    // 保护：若拉取到的为空明细，而本地缓存已有明细，则保留本地明细不被清空覆盖
+                    val finalObj = if ((fetchedItems == null || fetchedItems.length() == 0) && cachedItems != null && cachedItems.length() > 0) {
+                        JSONObject(obj.toString()).put("items", cachedItems)
+                    } else obj
+                    runCache[runId] = finalObj
+                    saveRunCache()
+                    if (page == "runDetail" && runDetail?.optString("runId") == runId) {
+                        runDetail = finalObj
+                    }
                 }
             }
         }
@@ -437,32 +481,184 @@ fun deepPrettyJson(raw: String?): String {
         }
         return v
     }
-    fun stringify(v: Any?): String = when (v) {
-        is JSONObject -> v.toString(2)
-        is JSONArray -> v.toString(2)
-        else -> raw
-    }
-    // 1) 整段就是 JSON
-    parseAny(raw)?.let { parsed -> return stringify(expand(parsed, 0)) }
-    // 2) 前后带文字/时间戳等噪声：截取第一个 { 或 [ 到最后一个闭合括号再尝试
+    fun stringify(v: Any?): String = renderJson(v, 0, true)
+    parseAny(raw)?.let { parsed -> return renderJson(expand(parsed, 0), 0, true) }
     val firstObj = raw.indexOf('{')
     val firstArr = raw.indexOf('[')
-    val start = listOf(firstObj, firstArr).filter { it >= 0 }.minOrNull()
-    if (start != null) {
-        val end = raw.lastIndexOf(if (raw[start] == '{') '}' else ']')
-        if (end > start) {
-            parseAny(raw.substring(start, end + 1))?.let { parsed -> return stringify(expand(parsed, 0)) }
+    val startIdx = listOf(firstObj, firstArr).filter { it >= 0 }.minOrNull()
+    if (startIdx != null) {
+        val endIdx = raw.lastIndexOf(if (raw[startIdx] == '{') '}' else ']')
+        if (endIdx > startIdx) {
+            parseAny(raw.substring(startIdx, endIdx + 1))?.let { parsed -> return renderJson(expand(parsed, 0), 0, true) }
         }
     }
     return raw
 }
 
+/** 自研 JSON 渲染器（不依赖 org.json 的 toString(2)，对任意数字/嵌套字符串 100% 输出正确缩进） */
+fun renderJson(v: Any?, level: Int, pretty: Boolean): String {
+    val pad = if (pretty) "  ".repeat(level) else ""
+    val childPad = if (pretty) "  ".repeat(level + 1) else ""
+    val nl = if (pretty) "\n" else ""
+    val sep = if (pretty) ": " else ":"
+    return when (v) {
+        is JSONObject -> {
+            val keys = mutableListOf<String>()
+            val it = v.keys()
+            while (it.hasNext()) keys.add(it.next())
+            if (keys.isEmpty()) return "{}"
+            val rows = keys.joinToString(",$nl") { k -> "$childPad${quoteJsonString(k)}$sep${renderJson(v.opt(k), level + 1, pretty)}" }
+            "{$nl$rows$nl$pad}"
+        }
+        is JSONArray -> {
+            if (v.length() == 0) return "[]"
+            val rows = (0 until v.length()).joinToString(",$nl") { i -> "$childPad${renderJson(v.opt(i), level + 1, pretty)}" }
+            "[$nl$rows$nl$pad]"
+        }
+        is String -> quoteJsonString(v)
+        null, JSONObject.NULL -> "null"
+        is Boolean, is Int, is Long, is Short, is Byte -> v.toString()
+        is Double -> if (v.isFinite()) v.toString() else quoteJsonString(v.toString())
+        is Float -> if (v.isFinite()) v.toString() else quoteJsonString(v.toString())
+        is Number -> v.toString()
+        else -> quoteJsonString(v.toString())
+    }
+}
+
+private fun quoteJsonString(s: String): String {
+    val sb = StringBuilder(s.length + 2)
+    sb.append('"')
+    for (c in s) {
+        when (c) {
+            '"' -> sb.append("\\\"")
+            '\\' -> sb.append("\\\\")
+            '\n' -> sb.append("\\n")
+            '\r' -> sb.append("\\r")
+            '\t' -> sb.append("\\t")
+            '\b' -> sb.append("\\b")
+            '\u000C' -> sb.append("\\f")
+            else -> if (c.code < 0x20) sb.append("\\u" + c.code.toString(16).padStart(4, '0')) else sb.append(c)
+        }
+    }
+    sb.append('"')
+    return sb.toString()
+}
+
 /** 紧凑单行：能解析为 JSON 时压成一行；不能解析返回 null */
 fun tryCompactJson(raw: String?): String? {
     if (raw.isNullOrBlank()) return null
-    return formatJsonCompact(raw) ?: run {
-        val s = raw.trim()
-        if (!s.startsWith("{") && !s.startsWith("[")) return@run null
-        formatJsonCompact(deepPrettyJson(s))
+    val t = raw.trim()
+    val parsed = runCatching {
+        when {
+            t.startsWith("{") -> JSONObject(t)
+            t.startsWith("[") -> JSONArray(t)
+            else -> null
+        }
+    }.getOrNull()
+    return parsed?.let { renderJson(it, 0, false) }
+}
+
+/** 找到字符串中第一段平衡的 JSON 对象或数组区间 [start, end) */
+private fun findBalancedJson(s: String): Pair<Int, Int>? {
+    val start = s.indexOfFirst { it == '{' || it == '[' }
+    if (start < 0) return null
+    var depth = 0
+    var inStr = false
+    var esc = false
+    for (i in start until s.length) {
+        val c = s[i]
+        if (esc) { esc = false; continue }
+        if (inStr && c == '\\') { esc = true; continue }
+        if (c == '"') { inStr = !inStr; continue }
+        if (inStr) continue
+        if (c == '{' || c == '[') depth++
+        else if (c == '}' || c == ']') {
+            depth--
+            if (depth == 0) return start to (i + 1)
+        }
+    }
+    return null
+}
+
+/**
+ * 一键格式化 / 紧凑整段日志文本：
+ * 只替换文本中的 JSON 对象 {} 与真正的数组，跳过 [INFO]、[时间] 等日志标签。
+ */
+fun formatLogTextContent(raw: String, pretty: Boolean = true): String {
+    if (raw.isBlank()) return ""
+    val sb = StringBuilder(raw.length + 512)
+    var i = 0
+    val n = raw.length
+    while (i < n) {
+        val c = raw[i]
+        if (c == '{') {
+            val span = findBalancedJson(raw.substring(i))
+            if (span != null && span.first == 0) {
+                val e = i + span.second
+                val jsonPart = raw.substring(i, e)
+                val obj = runCatching { if (jsonPart.trim().startsWith("{")) JSONObject(jsonPart) else null }.getOrNull()
+                if (obj != null) {
+                    sb.append(renderJson(obj, 0, pretty))
+                    i = e
+                    continue
+                }
+            }
+        } else if (c == '[') {
+            val afterBracket = raw.substring(i + 1).trimStart().firstOrNull()
+            if (afterBracket == '{' || afterBracket == '"' || afterBracket == '[') {
+                val span = findBalancedJson(raw.substring(i))
+                if (span != null && span.first == 0) {
+                    val e = i + span.second
+                    val jsonPart = raw.substring(i, e)
+                    val arr = runCatching { JSONArray(jsonPart) }.getOrNull()
+                    if (arr != null) {
+                        sb.append(renderJson(arr, 0, pretty))
+                        i = e
+                        continue
+                    }
+                }
+            }
+        }
+        sb.append(c)
+        i++
+    }
+    val mapped = sb.toString()
+    return if (pretty) {
+        mapped.replace(Regex("""\n{3,}"""), "\n\n").trim()
+    } else {
+        val entryHead = Regex("""(?=\[[0-9:\- .]+\]\[[A-Za-z]+\])""")
+        val parts = entryHead.split(mapped).map { it.trim() }.filter { it.isNotEmpty() }
+        parts.joinToString("\n") { blk ->
+            blk.lines().joinToString(" ") { it.trim() }.replace(Regex(""" {2,}"""), " ")
+        }
     }
 }
+
+fun buildLogBoxText(logs: List<JSONObject>, pretty: Boolean, isScript: Boolean): String {
+    val sb = StringBuilder()
+    logs.forEach { l ->
+        val level = l.optString("level", "INFO")
+        val tag = l.optString("tag").ifBlank { "LOG" }
+        val dt = l.optString("date")
+        val tm = l.optString("time")
+        val time = (if (dt.isNotBlank()) "$dt " else "") + tm
+        sb.append("[$time][$level][$tag] ")
+        if (isScript) {
+            val title = l.optString("title")
+            val msg = l.optString("message")
+            sb.append(if (title.isNotBlank()) "$title  " else "").append(msg).append("\n")
+            val req = l.optString("request")
+            val resp = l.optString("response")
+            if (req.isNotBlank()) sb.append("  请求: ").append(if (pretty) deepPrettyJson(req) else (tryCompactJson(req) ?: req)).append("\n")
+            if (resp.isNotBlank()) sb.append("  响应: ").append(if (pretty) deepPrettyJson(resp) else (tryCompactJson(resp) ?: resp)).append("\n")
+        } else {
+            sb.append(l.optString("message")).append("\n")
+            val detail = l.optString("detail")
+            if (detail.isNotBlank()) sb.append("  详情: ").append(if (pretty) deepPrettyJson(detail) else (tryCompactJson(detail) ?: detail)).append("\n")
+        }
+        sb.append("\n")
+    }
+    return sb.toString().trimEnd()
+}
+
+

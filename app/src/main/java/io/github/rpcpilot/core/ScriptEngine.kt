@@ -94,19 +94,24 @@ object ScriptEngine {
             val arr = JSONArray(f.readText(Charsets.UTF_8))
             for (i in 0 until minOf(arr.length(), 60)) {
                 val o = arr.getJSONObject(i)
-                history.add(
-                    ActiveRun(
-                        runId = o.optString("runId"), scriptId = o.optString("scriptId"),
-                        scriptName = o.optString("scriptName"), startMs = o.optLong("startMs"),
-                        dryRun = o.optBoolean("dryRun"), triggeredBy = o.optString("triggeredBy"),
-                    ).apply {
-                        attempts = o.optInt("attempts")
-                        lastPreview = o.optString("lastPreview")
-                        outcome = o.optString("outcome", "BUSINESS")
-                        detail = o.optString("detail")
-                        endMs = o.optLong("endMs")
-                    }
+                val run = ActiveRun(
+                    runId = o.optString("runId"), scriptId = o.optString("scriptId"),
+                    scriptName = o.optString("scriptName"), startMs = o.optLong("startMs"),
+                    dryRun = o.optBoolean("dryRun"), triggeredBy = o.optString("triggeredBy"),
                 )
+                run.attempts = o.optInt("attempts")
+                run.lastPreview = o.optString("lastPreview")
+                run.outcome = o.optString("outcome", "BUSINESS")
+                run.detail = o.optString("detail")
+                run.endMs = o.optLong("endMs")
+                // 恢复完整步骤明细（旧版仅保存摘要导致 items 为空）
+                val itemsArr = o.optJSONArray("items")
+                if (itemsArr != null) {
+                    for (j in 0 until itemsArr.length()) {
+                        itemsArr.optJSONObject(j)?.let { run.items.add(it) }
+                    }
+                }
+                history.add(run)
             }
         }
     }
@@ -116,12 +121,41 @@ object ScriptEngine {
         val dir = persistDir ?: return
         runCatching {
             val arr = JSONArray()
-            history.toList().sortedByDescending { it.startMs }.take(50).forEach { arr.put(it.toSummaryJson()) }
-            val f = File(dir, "runs_history.json")
-            val tmp = File(dir, "runs_history.tmp")
-            tmp.writeText(arr.toString(), Charsets.UTF_8)
-            tmp.renameTo(f)
+            // 完整持久化步骤明细（含请求与响应，单条字段截断防文件过大），重启后仍可查看执行详情
+            history.toList().sortedByDescending { it.startMs }.take(60).forEach { r ->
+                val o = r.toSummaryJson()
+                val itemsArr = JSONArray()
+                synchronized(r.items) {
+                    r.items.takeLast(300).forEach { it ->
+                        val copy = JSONObject()
+                        copy.put("kind", it.optString("kind"))
+                        copy.put("title", it.optString("title").take(200))
+                        copy.put("ts", it.optLong("ts"))
+                        copy.put("ms", it.optLong("ms"))
+                        copy.put("note", it.optString("note").take(300))
+                        copy.put("request", it.optString("request").take(3000))
+                        copy.put("response", it.optString("response").take(3500))
+                        itemsArr.put(copy)
+                    }
+                }
+                o.put("items", itemsArr)
+                arr.put(o)
+            }
+            val f = File(dir, "runs_history.tmp")
+            val text = arr.toString()
+            f.writeText(text, Charsets.UTF_8)
+            val target = File(dir, "runs_history.json")
+            target.delete()
+            f.renameTo(target)
         }
+    }
+
+    @Synchronized
+    fun clearRuns() {
+        active.clear()
+        history.clear()
+        val dir = persistDir
+        if (dir != null) runCatching { File(dir, "runs_history.json").delete() }
     }
 
     fun cancelRun(runId: String): Boolean {

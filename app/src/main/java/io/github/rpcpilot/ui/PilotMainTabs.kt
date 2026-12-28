@@ -127,7 +127,16 @@ fun OverviewTab(ui: PilotUiState) {
         val allRuns = ui.allRuns()
         item {
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("最近执行", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, modifier = Modifier.weight(1f))
+                Text("最近执行", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
+                Spacer(Modifier.width(8.dp))
+                if (allRuns.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = { ui.showClearRunsConfirm = true },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.heightIn(min = 32.dp),
+                    ) { Text("清空全部", fontSize = 11.5.sp, color = cs.error) }
+                }
+                Spacer(Modifier.weight(1f))
                 Surface(
                     color = cs.primaryContainer.copy(alpha = 0.6f), shape = RoundedCornerShape(999.dp),
                     onClick = { ui.page = "runsAll" },
@@ -419,110 +428,156 @@ fun LogsTab(ui: PilotUiState) {
     val scope = rememberCoroutineScope()
     val isScript = ui.logTab == "script"
     val logs = if (isScript) ui.scriptLogs else ui.runtimeLogs
-    var formatted by remember { mutableStateOf(true) }
 
-    fun logAsText(): String {
-        val sb = StringBuilder()
-        sb.append("==== ${if (isScript) "脚本执行日志" else "软件运行日志"}（共 ${logs.size} 条）====\n\n")
-        logs.forEach { l ->
-            val level = l.optString("level", "INFO")
-            val tag = l.optString("tag")
-            val msg = l.optString("title").ifBlank { l.optString("message") }
-            sb.append("[${l.optString("time", fmtTime(l.optLong("ts")))}][$level][$tag] ${l.optString("message").ifBlank { msg }}\n")
-            if (isScript) {
-                if (l.optString("title").isNotBlank()) sb.append("  步骤：${l.optString("title")}\n")
-                if (l.optString("request").isNotBlank()) sb.append("  请求：${l.optString("request")}\n")
-                if (l.optString("response").isNotBlank()) sb.append("  响应：${l.optString("response")}\n")
-            }
-            val detail = l.optString("detail")
-            if (detail.isNotBlank()) sb.append("  详情：$detail\n")
-            sb.append("\n")
+    var textState by remember(ui.logTab) {
+        mutableStateOf(buildLogBoxText(if (ui.logTab == "script") ui.scriptLogs else ui.runtimeLogs, true, ui.logTab == "script"))
+    }
+    var prettyMode by remember(ui.logTab) { mutableStateOf(true) }
+    var autoSync by remember(ui.logTab) { mutableStateOf(true) }
+    var editedByUser by remember(ui.logTab) { mutableStateOf(false) }
+    var fullscreen by remember { mutableStateOf(false) }
+    var showClearLogConfirm by remember { mutableStateOf(false) }
+
+    // 日志拉取后自动刷新到文本框（除非用户手动改过文本、点过格式化，或关闭了自动同步）
+    LaunchedEffect(ui.runtimeLogs, ui.scriptLogs, ui.logTab, autoSync) {
+        if (autoSync && !editedByUser) {
+            textState = buildLogBoxText(if (ui.logTab == "script") ui.scriptLogs else ui.runtimeLogs, true, ui.logTab == "script")
         }
-        return sb.toString()
+    }
+
+    // 首次进入也立即触发一次拉取
+    LaunchedEffect(Unit) { ui.refreshLogs() }
+
+    fun doFormat(pretty: Boolean) {
+        prettyMode = pretty
+        textState = formatLogTextContent(textState, pretty)
+        editedByUser = true // 防止后台轮询把刚格式化好的文本刷回
+        ui.toast(if (pretty) "已格式化日志文本（${textState.lines().size} 行）" else "已压缩为紧凑格式（${textState.length} 字符）")
     }
 
     val saveLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("txt".let { "text/plain" })
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain")
     ) { uri ->
         if (uri != null) runCatching {
-            ui.context.contentResolver.openOutputStream(uri)?.use { it.write(logAsText().toByteArray(Charsets.UTF_8)) }
+            ui.context.contentResolver.openOutputStream(uri)?.use { it.write(textState.toByteArray(Charsets.UTF_8)) }
             ui.toast("日志已保存到文件")
         }.onFailure { ui.toast("保存失败：${it.message}") }
     }
 
-    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            PCard {
-                PChoiceRow(listOf("软件运行日志" to "runtime", "脚本执行日志" to "script"), ui.logTab) { ui.logTab = it }
-                Spacer(Modifier.height(10.dp))
-                ButtonGrid(2, listOf(
-                    GridBtnItem("复制全部", "tonal") { copyText(ui.context, logAsText()); ui.toast("日志已复制到剪贴板") },
-                    GridBtnItem("分享日志", "outline") { shareText(ui.context, if (isScript) "脚本执行日志" else "软件运行日志", logAsText()) },
-                    GridBtnItem("保存日志文件", "outline") { saveLauncher.launch("${if (isScript) "script" else "runtime"}_log_${System.currentTimeMillis()}.txt") },
-                    GridBtnItem("清空日志", "outline") { scope.launchSafe { ui.clearLogs(if (isScript) "script" else "runtime") } },
-                ))
-                Spacer(Modifier.height(6.dp))
-                PSwitchRow("格式化可读视图", "自动展开转义 JSON 便于阅读；关闭后显示原始紧凑文本", formatted) { formatted = it }
-            }
+    Column(modifier = Modifier.fillMaxSize().imePadding().padding(horizontal = 14.dp, vertical = 10.dp)) {
+        // 顶部控制卡片
+        PCard {
+            PChoiceRow(listOf("运行日志" to "runtime", "执行日志" to "script"), ui.logTab) { ui.logTab = it }
+            Spacer(Modifier.height(8.dp))
+            ButtonGrid(3, listOf(
+                GridBtnItem("一键格式化", "tonal") { doFormat(true) },
+                GridBtnItem("紧凑单行", "outline") { doFormat(false) },
+                GridBtnItem("重新加载", "outline") {
+                    scope.launchSafe {
+                        editedByUser = false
+                        ui.refreshLogs()
+                        textState = buildLogBoxText(if (isScript) ui.scriptLogs else ui.runtimeLogs, true, isScript)
+                        editedByUser = false
+                        ui.toast("已从日志库重新加载")
+                    }
+                },
+            ))
+            Spacer(Modifier.height(8.dp))
+            ButtonGrid(3, listOf(
+                GridBtnItem("复制全部", "outline") {
+                    copyText(ui.context, textState)
+                    ui.toast("已复制 ${textState.length} 字符")
+                },
+                GridBtnItem("分享日志", "outline") { shareText(ui.context, if (isScript) "脚本执行日志" else "软件运行日志", textState) },
+                GridBtnItem("保存文件", "outline") {
+                    saveLauncher.launch("${if (isScript) "script" else "runtime"}_log_${System.currentTimeMillis()}.txt")
+                },
+            ))
+            Spacer(Modifier.height(8.dp))
+            ButtonGrid(3, listOf(
+                GridBtnItem("放大编辑", "tonal") { fullscreen = true },
+                GridBtnItem("清空输入框", "outline") { textState = ""; editedByUser = true; ui.toast("已清空当前文本框（未删除日志库，可点重新加载恢复）") },
+                GridBtnItem("清空日志", "outline") { showClearLogConfirm = true },
+            ))
         }
 
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(if (isScript) "脚本执行记录（${logs.size}）" else "运行日志（${logs.size}）", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
-                Text("点击日志卡片展开详情", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Log 文本（${textState.length} 字符）", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Text(
+                if (autoSync && !editedByUser) "自动同步" else "自由编辑",
+                fontSize = 11.sp, color = MaterialTheme.colorScheme.primary,
+            )
         }
 
-        if (logs.isEmpty()) {
-            item { PCard(modifier = Modifier.fillMaxWidth()) { Text("暂无日志记录。", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
-        } else {
-            items(logs.asReversed(), key = { it.optLong("ts").toString() + "_" + it.optLong("id").toString() + "_" + it.optString("source") }) { l ->
-                var exp by remember { mutableStateOf(false) }
-                val level = l.optString("level", "INFO")
-                PCard(modifier = Modifier.fillMaxWidth(), onClick = { exp = !exp }) {
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        PTag(level, when (level) { "INFO" -> "green"; "WARN" -> "amber"; "ERROR" -> "red"; else -> "grey" })
-                        Spacer(Modifier.width(6.dp))
-                        val dt = l.optString("date")
-                        Text((if (dt.isNotBlank() && dt != "12-25") "$dt " else "") + l.optString("time", fmtTime(l.optLong("ts"))), fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.width(6.dp))
-                        Text(l.optString("tag"), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Text(if (exp) "收起" else "详情", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+        // 单个完整 log 文本框（可滚动、可长按全选复制、可直接粘贴/修改）
+        OutlinedTextField(
+            value = textState,
+            onValueChange = { textState = it; editedByUser = true },
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 17.sp),
+            shape = RoundedCornerShape(12.dp),
+        )
+        Spacer(Modifier.height(6.dp))
+    }
+
+    // 全屏放大编辑弹窗
+    if (fullscreen) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { fullscreen = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(14.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(if (isScript) "脚本执行日志 · 放大编辑" else "运行日志 · 放大编辑", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { fullscreen = false }) { Text("完成", fontWeight = FontWeight.Bold) }
                     }
-                    val body = if (isScript) l.optString("title") + "  " + l.optString("message") else l.optString("message")
-                    Text(body, fontSize = 12.5.sp, modifier = Modifier.padding(top = 6.dp), lineHeight = 18.sp)
-                    if (exp) {
-                        val detail = l.optString("detail")
-                        if (detail.isNotBlank()) { PLabel("附加详情"); PrettyJsonBox(raw = detail, compact = !formatted, maxLines = 60) }
-                        val req = l.optString("request")
-                        val resp = l.optString("response")
-                        if (req.isNotBlank()) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("请求参数", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp))
-                                Text("放大全屏", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { ui.openFullJson("请求参数", req) }.padding(6.dp))
-                            }
-                            PrettyJsonBox(raw = req, compact = !formatted, maxLines = 40)
-                        }
-                        if (resp.isNotBlank()) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("响应内容", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp))
-                                Text("放大全屏", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { ui.openFullJson("响应内容", resp) }.padding(6.dp))
-                            }
-                            PrettyJsonBox(raw = resp, compact = !formatted, maxLines = 40)
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        PButton("复制本条日志", "tonal", Modifier.fillMaxWidth()) { copyText(ui.context, buildString { append("[${l.optString("date")} ${l.optString("time")}][$level][${l.optString("tag")}] "); append(body); if (req.isNotBlank()) { append("\n请求：\n"); append(deepPrettyJson(req)) }; if (resp.isNotBlank()) { append("\n响应：\n"); append(deepPrettyJson(resp)) } }) }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { doFormat(true) }, modifier = Modifier.weight(1f)) { Text("一键格式化", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { doFormat(false) }, modifier = Modifier.weight(1f)) { Text("紧凑单行", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { copyText(ui.context, textState); ui.toast("已复制") }, modifier = Modifier.weight(1f)) { Text("复制", fontSize = 12.sp) }
                     }
+                    OutlinedTextField(
+                        value = textState,
+                        onValueChange = { textState = it; editedByUser = true },
+                        modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 10.dp),
+                        textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, lineHeight = 18.sp),
+                    )
                 }
             }
         }
-        item { Spacer(Modifier.height(18.dp)) }
+    }
+
+    if (showClearLogConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearLogConfirm = false },
+            title = { Text("确认清空日志？", fontWeight = FontWeight.Bold) },
+            text = { Text("将清空「${if (isScript) "脚本执行日志" else "软件运行日志"}」在本地仓库与模块侧的所有历史日志，清空后不可恢复。", lineHeight = 20.sp) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearLogConfirm = false
+                        scope.launchSafe {
+                            ui.clearLogs(if (isScript) "script" else "runtime")
+                            textState = ""
+                            editedByUser = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
+                ) { Text("确认清空") }
+            },
+            dismissButton = { OutlinedButton(onClick = { showClearLogConfirm = false }) { Text("取消") } },
+        )
     }
 }
 
 @Composable
 fun SettingsTab(ui: PilotUiState) {
     val scope = rememberCoroutineScope()
+    var wakingTarget by remember { mutableStateOf(false) }
     // 进入设置页自动检测 Root 状态，无需手动点按钮
     LaunchedEffect(Unit) {
         if (ui.rootText == "未检测") {
@@ -550,8 +605,19 @@ fun SettingsTab(ui: PilotUiState) {
                             else ui.toast("未获取到 Root，请在 KernelSU 中允许本应用")
                         }
                     },
-                    GridBtnItem("唤醒目标应用", "outline") {
-                        scope.launchSafe { PilotKeepAlive.ensureOnline(ui.context, 0, 10000L); ui.refreshStatus(); ui.toast("已执行唤醒") }
+                    GridBtnItem(if (wakingTarget) "唤醒中…" else "唤醒目标应用", "outline") {
+                        if (!wakingTarget) scope.launchSafe {
+                            wakingTarget = true
+                            try {
+                                val ok = withContext(Dispatchers.IO) {
+                                    PilotKeepAlive.ensureOnline(ui.context, 0, 10000L)
+                                }
+                                ui.refreshStatus()
+                                ui.toast(if (ok) "目标应用已在线" else "已发送唤醒指令（后台冷启动可能需要稍等片刻）")
+                            } finally {
+                                wakingTarget = false
+                            }
+                        }
                     },
                 ))
             }

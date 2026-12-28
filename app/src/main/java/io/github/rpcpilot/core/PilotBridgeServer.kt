@@ -192,6 +192,10 @@ class PilotBridgeServer(private val port: Int, private val context: Context) {
                     200 to JSONObject().put("ok", ScriptEngine.cancelRun(obj.optString("runId"))).toString()
                 }
                 method == "GET" && path == "/runs" -> 200 to ScriptEngine.runsSnapshot().toString()
+                method == "POST" && path == "/runsClear" -> {
+                    ScriptEngine.clearRuns()
+                    200 to "{\"ok\":true}"
+                }
                 method == "GET" && path == "/runDetail" -> {
                     val run = ScriptEngine.getRun(query["runId"].orEmpty())
                     if (run != null) 200 to run.toFullJson().toString() else 404 to "{\"error\":\"run not found\"}"

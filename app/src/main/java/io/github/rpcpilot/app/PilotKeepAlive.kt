@@ -49,22 +49,33 @@ object HookClient {
 }
 
 object PilotRootRunner {
-    fun runSu(cmd: String, timeoutMs: Long = 12000L): Pair<Boolean, String> = runCatching {
-        val pb = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true)
-        val p = pb.start()
-        val out = ByteArrayOutputStream()
-        val reader = Thread {
-            try { p.inputStream.use { it.copyTo(out) } } catch (_: Throwable) { }
+    fun runSu(cmd: String, timeoutMs: Long = 12000L): Pair<Boolean, String> {
+        var p: java.lang.Process? = null
+        return try {
+            val pb = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true)
+            val proc = pb.start()
+            p = proc
+            // 立即关闭标准输入，防止 su / shell 等待 stdin 导致永久阻塞
+            runCatching { proc.outputStream.close() }
+            val out = ByteArrayOutputStream()
+            val reader = Thread {
+                try { proc.inputStream.use { it.copyTo(out) } } catch (_: Throwable) { }
+            }.apply { isDaemon = true }
+            reader.start()
+            val finished = proc.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (!finished) {
+                runCatching { proc.destroyForcibly() }
+                runCatching { proc.inputStream.close() }
+                return false to "命令执行超时"
+            }
+            reader.join(1500L)
+            runCatching { proc.inputStream.close() }
+            (proc.exitValue() == 0) to out.toString(Charsets.UTF_8).trim()
+        } catch (t: Throwable) {
+            runCatching { p?.destroyForcibly() }
+            false to (t.message ?: "su 执行失败")
         }
-        reader.start()
-        val finished = p.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
-        if (!finished) {
-            p.destroyForcibly()
-            return false to "命令执行超时"
-        }
-        reader.join(2000L)
-        (p.exitValue() == 0) to out.toString(Charsets.UTF_8).trim()
-    }.getOrElse { false to (it.message ?: "su 执行失败") }
+    }
 
     fun hasRoot(): Boolean {
         val (ok, out) = runSu("id", 4000L)
