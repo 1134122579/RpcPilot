@@ -429,31 +429,17 @@ fun LogsTab(ui: PilotUiState) {
     val isScript = ui.logTab == "script"
     val logs = if (isScript) ui.scriptLogs else ui.runtimeLogs
 
-    var textState by remember(ui.logTab) {
-        mutableStateOf(buildLogBoxText(if (ui.logTab == "script") ui.scriptLogs else ui.runtimeLogs, true, ui.logTab == "script"))
-    }
+    // 只读日志视图：文本完全由日志库 + 显示模式派生，界面不提供任何修改入口
     var prettyMode by remember(ui.logTab) { mutableStateOf(true) }
-    var autoSync by remember(ui.logTab) { mutableStateOf(true) }
-    var editedByUser by remember(ui.logTab) { mutableStateOf(false) }
     var fullscreen by remember { mutableStateOf(false) }
     var showClearLogConfirm by remember { mutableStateOf(false) }
 
-    // 日志拉取后自动刷新到文本框（除非用户手动改过文本、点过格式化，或关闭了自动同步）
-    LaunchedEffect(ui.runtimeLogs, ui.scriptLogs, ui.logTab, autoSync) {
-        if (autoSync && !editedByUser) {
-            textState = buildLogBoxText(if (ui.logTab == "script") ui.scriptLogs else ui.runtimeLogs, true, ui.logTab == "script")
-        }
+    val textState = remember(logs, prettyMode, isScript) {
+        buildLogBoxText(logs, prettyMode, isScript)
     }
 
-    // 首次进入也立即触发一次拉取
+    // 进入页面立即拉取一次
     LaunchedEffect(Unit) { ui.refreshLogs() }
-
-    fun doFormat(pretty: Boolean) {
-        prettyMode = pretty
-        textState = formatLogTextContent(textState, pretty)
-        editedByUser = true // 防止后台轮询把刚格式化好的文本刷回
-        ui.toast(if (pretty) "已格式化日志文本（${textState.lines().size} 行）" else "已压缩为紧凑格式（${textState.length} 字符）")
-    }
 
     val saveLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain")
@@ -464,21 +450,24 @@ fun LogsTab(ui: PilotUiState) {
         }.onFailure { ui.toast("保存失败：${it.message}") }
     }
 
-    Column(modifier = Modifier.fillMaxSize().imePadding().padding(horizontal = 14.dp, vertical = 10.dp)) {
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
         // 顶部控制卡片
         PCard {
             PChoiceRow(listOf("运行日志" to "runtime", "执行日志" to "script"), ui.logTab) { ui.logTab = it }
             Spacer(Modifier.height(8.dp))
             ButtonGrid(3, listOf(
-                GridBtnItem("一键格式化", "tonal") { doFormat(true) },
-                GridBtnItem("紧凑单行", "outline") { doFormat(false) },
+                GridBtnItem("一键格式化", if (prettyMode) "tonal" else "outline") {
+                    prettyMode = true
+                    ui.toast("已格式化为美化视图")
+                },
+                GridBtnItem("紧凑单行", if (!prettyMode) "tonal" else "outline") {
+                    prettyMode = false
+                    ui.toast("已切换为紧凑单行")
+                },
                 GridBtnItem("重新加载", "outline") {
                     scope.launchSafe {
-                        editedByUser = false
                         ui.refreshLogs()
-                        textState = buildLogBoxText(if (isScript) ui.scriptLogs else ui.runtimeLogs, true, isScript)
-                        editedByUser = false
-                        ui.toast("已从日志库重新加载")
+                        ui.toast("已重新加载日志")
                     }
                 },
             ))
@@ -494,9 +483,8 @@ fun LogsTab(ui: PilotUiState) {
                 },
             ))
             Spacer(Modifier.height(8.dp))
-            ButtonGrid(3, listOf(
-                GridBtnItem("放大编辑", "tonal") { fullscreen = true },
-                GridBtnItem("清空输入框", "outline") { textState = ""; editedByUser = true; ui.toast("已清空当前文本框（未删除日志库，可点重新加载恢复）") },
+            ButtonGrid(2, listOf(
+                GridBtnItem("全屏查看", "tonal") { fullscreen = true },
                 GridBtnItem("清空日志", "outline") { showClearLogConfirm = true },
             ))
         }
@@ -505,17 +493,15 @@ fun LogsTab(ui: PilotUiState) {
             modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Log 文本（${textState.length} 字符）", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            Text(
-                if (autoSync && !editedByUser) "自动同步" else "自由编辑",
-                fontSize = 11.sp, color = MaterialTheme.colorScheme.primary,
-            )
+            Text("日志文本（${textState.length} 字符 · ${textState.lines().size} 行）", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Text("只读 · 可长按选择复制", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
-        // 单个完整 log 文本框（可滚动、可长按全选复制、可直接粘贴/修改）
+        // 只读日志文本框：可滚动、可长按选择复制，但无法修改内容
         OutlinedTextField(
             value = textState,
-            onValueChange = { textState = it; editedByUser = true },
+            onValueChange = { /* 只读：忽略任何修改 */ },
+            readOnly = true,
             modifier = Modifier.fillMaxWidth().weight(1f),
             textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 17.sp),
             shape = RoundedCornerShape(12.dp),
@@ -523,26 +509,27 @@ fun LogsTab(ui: PilotUiState) {
         Spacer(Modifier.height(6.dp))
     }
 
-    // 全屏放大编辑弹窗
+    // 全屏只读查看弹窗
     if (fullscreen) {
         androidx.compose.ui.window.Dialog(
             onDismissRequest = { fullscreen = false },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
         ) {
             Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(14.dp)) {
+                Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(14.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(if (isScript) "脚本执行日志 · 放大编辑" else "运行日志 · 放大编辑", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { fullscreen = false }) { Text("完成", fontWeight = FontWeight.Bold) }
+                        Text(if (isScript) "脚本执行日志 · 全屏查看" else "运行日志 · 全屏查看", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { fullscreen = false }) { Text("关闭", fontWeight = FontWeight.Bold) }
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { doFormat(true) }, modifier = Modifier.weight(1f)) { Text("一键格式化", fontSize = 12.sp) }
-                        OutlinedButton(onClick = { doFormat(false) }, modifier = Modifier.weight(1f)) { Text("紧凑单行", fontSize = 12.sp) }
-                        OutlinedButton(onClick = { copyText(ui.context, textState); ui.toast("已复制") }, modifier = Modifier.weight(1f)) { Text("复制", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { prettyMode = true }, modifier = Modifier.weight(1f)) { Text("一键格式化", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { prettyMode = false }, modifier = Modifier.weight(1f)) { Text("紧凑单行", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { copyText(ui.context, textState); ui.toast("已复制") }, modifier = Modifier.weight(1f)) { Text("复制全部", fontSize = 12.sp) }
                     }
                     OutlinedTextField(
                         value = textState,
-                        onValueChange = { textState = it; editedByUser = true },
+                        onValueChange = { /* 只读 */ },
+                        readOnly = true,
                         modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 10.dp),
                         textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, lineHeight = 18.sp),
                     )
@@ -560,11 +547,7 @@ fun LogsTab(ui: PilotUiState) {
                 Button(
                     onClick = {
                         showClearLogConfirm = false
-                        scope.launchSafe {
-                            ui.clearLogs(if (isScript) "script" else "runtime")
-                            textState = ""
-                            editedByUser = false
-                        }
+                        scope.launchSafe { ui.clearLogs(if (isScript) "script" else "runtime") }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
                 ) { Text("确认清空") }
