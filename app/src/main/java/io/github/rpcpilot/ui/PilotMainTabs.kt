@@ -161,7 +161,19 @@ fun OverviewTab(ui: PilotUiState) {
                     Spacer(Modifier.height(6.dp))
                     Text("${r.optInt("attempts")} 次尝试 · ${r.optLong("elapsedMs")} ms · ${fmtTime(r.optLong("startMs"), "MM-dd HH:mm:ss")}", fontSize = 11.sp, color = cs.onSurfaceVariant)
                     Text(r.optString("lastPreview").ifBlank { r.optString("detail") }, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                    Text("查看执行详情", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = cs.primary, modifier = Modifier.padding(top = 6.dp))
+                    Row(modifier = Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("查看执行详情", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = cs.primary, modifier = Modifier.weight(1f))
+                        if (!r.optBoolean("running")) {
+                            Text(
+                                "删除",
+                                fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = cs.error,
+                                modifier = Modifier.clickable {
+                                    ui.pendingDeleteRunId = r.optString("runId")
+                                    ui.pendingDeleteRunName = r.optString("scriptName")
+                                }.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -431,7 +443,6 @@ fun LogsTab(ui: PilotUiState) {
 
     // 只读日志视图：文本完全由日志库 + 显示模式派生，界面不提供任何修改入口
     var prettyMode by remember(ui.logTab) { mutableStateOf(true) }
-    var fullscreen by remember { mutableStateOf(false) }
     var showClearLogConfirm by remember { mutableStateOf(false) }
 
     val textState = remember(logs, prettyMode, isScript) {
@@ -477,14 +488,9 @@ fun LogsTab(ui: PilotUiState) {
                     copyText(ui.context, textState)
                     ui.toast("已复制 ${textState.length} 字符")
                 },
-                GridBtnItem("分享日志", "outline") { shareText(ui.context, if (isScript) "脚本执行日志" else "软件运行日志", textState) },
                 GridBtnItem("保存文件", "outline") {
                     saveLauncher.launch("${if (isScript) "script" else "runtime"}_log_${System.currentTimeMillis()}.txt")
                 },
-            ))
-            Spacer(Modifier.height(8.dp))
-            ButtonGrid(2, listOf(
-                GridBtnItem("全屏查看", "tonal") { fullscreen = true },
                 GridBtnItem("清空日志", "outline") { showClearLogConfirm = true },
             ))
         }
@@ -507,35 +513,6 @@ fun LogsTab(ui: PilotUiState) {
             shape = RoundedCornerShape(12.dp),
         )
         Spacer(Modifier.height(6.dp))
-    }
-
-    // 全屏只读查看弹窗
-    if (fullscreen) {
-        androidx.compose.ui.window.Dialog(
-            onDismissRequest = { fullscreen = false },
-            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(14.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(if (isScript) "脚本执行日志 · 全屏查看" else "运行日志 · 全屏查看", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { fullscreen = false }) { Text("关闭", fontWeight = FontWeight.Bold) }
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { prettyMode = true }, modifier = Modifier.weight(1f)) { Text("一键格式化", fontSize = 12.sp) }
-                        OutlinedButton(onClick = { prettyMode = false }, modifier = Modifier.weight(1f)) { Text("紧凑单行", fontSize = 12.sp) }
-                        OutlinedButton(onClick = { copyText(ui.context, textState); ui.toast("已复制") }, modifier = Modifier.weight(1f)) { Text("复制全部", fontSize = 12.sp) }
-                    }
-                    OutlinedTextField(
-                        value = textState,
-                        onValueChange = { /* 只读 */ },
-                        readOnly = true,
-                        modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 10.dp),
-                        textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, lineHeight = 18.sp),
-                    )
-                }
-            }
-        }
     }
 
     if (showClearLogConfirm) {

@@ -56,6 +56,9 @@ class PilotUiState(val context: Context) {
     var prevPageBeforeRun: String? by mutableStateOf(null)
     var showScheduleHelp by mutableStateOf(false)
     var showClearRunsConfirm by mutableStateOf(false)
+    var pendingDeleteRunId by mutableStateOf<String?>(null)
+    var pendingDeleteRunName by mutableStateOf("")
+    private val deletedRunIds: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
 
     private var statusFailStreak = 0
 
@@ -79,11 +82,9 @@ class PilotUiState(val context: Context) {
 
     fun saveRunCache() {
         // 后台线程落盘到文件，避免 SharedPreferences 存大 JSON 卡主线程
-        if (cacheSaveQueued) return
-        cacheSaveQueued = true
         Thread {
             try {
-                Thread.sleep(300)
+                Thread.sleep(250)
                 synchronized(runCache) {
                     runCatching {
                         val obj = JSONObject()
@@ -91,12 +92,12 @@ class PilotUiState(val context: Context) {
                             obj.put(k, v)
                         }
                         val f = runCacheFile()
-                        val tmp = java.io.File(f.parentFile, "run_cache_full.tmp")
+                        val tmp = java.io.File(f.parentFile, "run_cache_full_" + System.nanoTime() + ".tmp")
                         tmp.writeText(obj.toString(), Charsets.UTF_8)
                         tmp.renameTo(f)
                     }
                 }
-            } finally { cacheSaveQueued = false }
+            } catch (_: Throwable) { }
         }.start()
     }
 
@@ -111,7 +112,39 @@ class PilotUiState(val context: Context) {
         }
     }
 
+    private fun loadDeletedRunIds() {
+        runCatching {
+            val s = prefs.getString("deleted_run_ids", null) ?: return
+            val arr = JSONArray(s)
+            for (i in 0 until arr.length()) deletedRunIds.add(arr.optString(i))
+        }
+    }
+
+    private fun saveDeletedRunIds() {
+        runCatching { prefs.edit().putString("deleted_run_ids", JSONArray(deletedRunIds.toList()).toString()).apply() }
+    }
+
+    /** 删除单条执行记录：本地缓存 + 界面列表立即移除，并同步通知注入进程删除其历史记录 */
+    suspend fun deleteRun(runId: String) {
+        if (runId.isBlank()) return
+        deletedRunIds.add(runId)
+        saveDeletedRunIds()
+        runCache.remove(runId)
+        runs = runs.filter { it.optString("runId") != runId }
+        if (runDetail?.optString("runId") == runId) runDetail = null
+        saveRunCache()
+        withContext(Dispatchers.IO) {
+            runCatching { HookClient.post(port, "/runDelete", JSONObject().put("runId", runId).toString(), 2500) }
+        }
+        AppLog.add("RUN", "已删除单条执行记录（runId=$runId）")
+        toast("已删除该条执行记录")
+    }
+
     suspend fun clearAllRuns() {
+        // 记录墓碑：离线时若注入进程未连通，重连后自动同步删除，避免已删记录“复活”
+        runCache.keys.forEach { deletedRunIds.add(it) }
+        runs.forEach { r -> r.optString("runId").takeIf { it.isNotBlank() }?.let { deletedRunIds.add(it) } }
+        saveDeletedRunIds()
         withContext(Dispatchers.IO) {
             runCatching { HookClient.post(port, "/runsClear", "{}", 2500) }
         }
@@ -128,6 +161,7 @@ class PilotUiState(val context: Context) {
 
     init {
         AppLog.init(context)
+        loadDeletedRunIds()
         loadRunCache()
         AppLog.add("APP", "RPC 脚本助手界面启动")
     }
@@ -135,10 +169,10 @@ class PilotUiState(val context: Context) {
     /** 合并服务端执行列表与本地缓存（离线也能查看历史执行记录），按开始时间倒序 */
     fun allRuns(): List<JSONObject> {
         val merged = LinkedHashMap<String, JSONObject>()
-        runCache.forEach { (k, v) -> merged[k] = v }
+        runCache.forEach { (k, v) -> if (k !in deletedRunIds) merged[k] = v }
         runs.forEach { r ->
             val id = r.optString("runId")
-            if (id.isNotBlank()) merged[id] = r
+            if (id.isNotBlank() && id !in deletedRunIds) merged[id] = r
         }
         return merged.values.sortedByDescending { it.optLong("startMs") }
     }
@@ -170,8 +204,19 @@ class PilotUiState(val context: Context) {
             runCatching {
                 val arr = JSONObject(r).optJSONArray("runs") ?: JSONArray()
                 val list = mutableListOf<JSONObject>()
-                for (i in 0 until arr.length()) list.add(arr.getJSONObject(i))
+                val stale = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val id = o.optString("runId")
+                    if (id in deletedRunIds) { stale.add(id); continue }
+                    list.add(o)
+                }
                 runs = list
+                // 之前离线时删除过的记录：重连后同步从注入进程历史里删掉
+                for (id in stale) {
+                    val ok = runCatching { HookClient.post(port, "/runDelete", JSONObject().put("runId", id).toString(), 1500) != null }.getOrDefault(false)
+                    if (ok) { deletedRunIds.remove(id); saveDeletedRunIds() }
+                }
             }
         }
         Unit

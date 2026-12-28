@@ -158,6 +158,17 @@ object ScriptEngine {
         if (dir != null) runCatching { File(dir, "runs_history.json").delete() }
     }
 
+    /** 删除单条执行记录（仅限已结束的记录；运行中的不允许删除），返回是否删除成功 */
+    @Synchronized
+    fun deleteRun(runId: String): Boolean {
+        if (runId.isBlank()) return false
+        val running = active[runId]
+        if (running != null && running.outcome == "RUNNING") return false
+        val removed = history.removeIf { it.runId == runId }
+        if (removed) saveHistory()
+        return removed
+    }
+
     fun cancelRun(runId: String): Boolean {
         val r = active[runId] ?: return false
         r.cancelFlag.set(true)

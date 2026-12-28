@@ -196,6 +196,32 @@ fun PilotAppRoot(ui: PilotUiState) {
             },
         )
     }
+
+    // 「删除单条执行记录」二次确认弹窗
+    ui.pendingDeleteRunId?.let { delId ->
+        AlertDialog(
+            onDismissRequest = { ui.pendingDeleteRunId = null },
+            title = { Text("删除这条执行记录？", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "将删除「${ui.pendingDeleteRunName.ifBlank { "该次执行" }}」的完整报告（含全部步骤明细与本地缓存），删除后不可恢复。",
+                    lineHeight = 20.sp,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        ui.pendingDeleteRunId = null
+                        scope.launchSafe { ui.deleteRun(delId) }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
+                ) { Text("确认删除") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { ui.pendingDeleteRunId = null }) { Text("取消") }
+            },
+        )
+    }
 }
 
 @Composable
@@ -266,7 +292,19 @@ fun AllRunsScreen(ui: PilotUiState) {
                     Text("${r.optInt("attempts")} 次尝试 · ${r.optLong("elapsedMs")} ms · ${fmtTime(r.optLong("startMs"), "yyyy-MM-dd HH:mm:ss")}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val preview = r.optString("lastPreview").ifBlank { r.optString("detail") }.ifBlank { r.optString("triggeredBy") }
                     if (preview.isNotBlank()) Text(preview, fontSize = 11.5.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                    Text("查看执行详情", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 6.dp))
+                    Row(modifier = Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("查看执行详情", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                        if (!r.optBoolean("running")) {
+                            Text(
+                                "删除",
+                                fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.clickable {
+                                    ui.pendingDeleteRunId = r.optString("runId")
+                                    ui.pendingDeleteRunName = r.optString("scriptName")
+                                }.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
