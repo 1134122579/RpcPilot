@@ -22,6 +22,8 @@
 -dontwarn ch.qos.logback.**, org.slf4j.**
 
 # ---------- 本工程 ----------
+-keep class io.github.rpcpilot.** { *; }
+-dontwarn io.github.rpcpilot.**
 -keep class io.github.aoguai.sesameag.** { *; }
 
 # ---------- Jackson（最小必要） ----------
